@@ -30,7 +30,7 @@ const W = 1600, H = 900;
 const CAM_DIST = 13, CAM_HEIGHT = 6.0, PITCH = -0.25, TREE_HEIGHT = 12.0;
 const TREE_POINTS = 50000, GROUND_POINTS = 4000, STAR_POINTS = 1200, HEART_POINTS = 1000;
 const SNOW_COUNT = 10;
-const SIGNATURE = "S M T";           /* ← 署名，改成你自己的；留空则不显示 */
+const SIGNATURE = "一只酥";           /* ← 署名，改成你自己的；留空则不显示 */
 const SPIN = 0.27;                 /* 每秒旋转弧度（原版 0.0045/帧@60fps） */
 
 const TAU = Math.PI * 2;
@@ -244,7 +244,7 @@ function drawText() {
   const fs = 45 * s;
   ctx.save();
   ctx.textBaseline = "top";
-  ctx.font = "italic " + fs + "px 'Segoe Script','Brush Script MT','Monotype Corsiva',cursive";
+  ctx.font = "italic " + fs + "px 'Segoe Script','Brush Script MT','Monotype Corsiva','STXingkai','STKaiti','KaiTi',cursive,serif";
   ctx.fillStyle = "#fff";
   ctx.shadowColor = "rgba(255,255,255,0.8)";
   ctx.shadowBlur = fs * 0.3;
@@ -254,7 +254,7 @@ function drawText() {
   ctx.fillText("Merry Christmas", x, y);
   if (SIGNATURE) {
     y += fs * 1.35;
-    ctx.font = "italic " + (fs * 0.92) + "px 'Segoe Script','Brush Script MT','Monotype Corsiva',cursive";
+    ctx.font = "italic " + (fs * 0.92) + "px 'Segoe Script','Brush Script MT','Monotype Corsiva','STXingkai','STKaiti','KaiTi',cursive,serif";
     ctx.fillText(SIGNATURE, x, y);
   }
   ctx.restore();
