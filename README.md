@@ -6,7 +6,7 @@
 
 ## 在线预览
 
-部署在 GitHub Pages 后地址形如：`https://<你的用户名>.github.io/christmas-tree/`
+线上地址：**https://23qiuming.github.io/christmas-tree/**
 
 ## 原版 feature 的对应实现
 
