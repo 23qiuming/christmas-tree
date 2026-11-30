@@ -28,7 +28,7 @@
 ```js
 const TREE_POINTS = 50000;   // 粒子越多越"毛茸茸"，低端机可降到 30000
 const SNOW_COUNT  = 10;      // 前景大雪花数量
-const SIGNATURE   = "SMT";   // ← 改成你自己的名字；留空则不显示
+const SIGNATURE   = "S M T";   // ← 改成你自己的名字；留空则不显示
 const SPIN        = 0.27;    // 每秒旋转弧度
 ```
 
