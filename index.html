@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Merry Christmas · 3D 旋转圣诞树</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><text y='54' font-size='54'>🎄</text></svg>">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: max(10px, env(safe-area-inset-bottom));
+    text-align: center; color: rgba(255,255,255,.32);
+    font: 12px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    letter-spacing: .08em; pointer-events: none; user-select: none;
+    transition: opacity 1s ease; opacity: 1;
+  }
+  #hint.hide { opacity: 0; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="hint">轻触屏幕 · 落一阵大雪</div>
+<script>
+"use strict";
+
+/* ================= 与原 tree.py 一致的参数 ================= */
+const W = 1600, H = 900;
+const CAM_DIST = 13, CAM_HEIGHT = 6.0, PITCH = -0.25, TREE_HEIGHT = 12.0;
+const TREE_POINTS = 50000, GROUND_POINTS = 4000, STAR_POINTS = 1200, HEART_POINTS = 1000;
+const SNOW_COUNT = 10;
+const SIGNATURE = "647";           /* ← 署名，改成你自己的；留空则不显示 */
+const SPIN = 0.27;                 /* 每秒旋转弧度（原版 0.0045/帧@60fps） */
+
+const TAU = Math.PI * 2;
+const rand = (a, b) => a + Math.random() * (b - a);
+const randi = (a, b) => Math.floor(rand(a, b + 1));
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+
+/* ================= 粒子生成 ================= */
+function makeParticles() {
+  const px = [], py = [], pz = [], cr = [], cg = [], cb = [];
+  const push = (x, y, z, r, g, b) => { px.push(x); py.push(y); pz.push(z); cr.push(r); cg.push(g); cb.push(b); };
+
+  // 螺旋灯带 70%
+  const spiralN = Math.floor(TREE_POINTS * 0.7);
+  for (let i = 0; i < spiralN; i++) {
+    const u = Math.random();
+    const h = Math.pow(u, 1.6);
+    const y = TREE_HEIGHT * h + 0.2;
+    let baseR = Math.pow(1 - h, 1.1) * 3.2;
+    baseR *= 1.0 + 0.65 * Math.max(0, Math.sin((h * 5.8 + 0.15) * TAU));
+    const a = u * 9 * TAU + rand(-0.22, 0.22);
+    const r = baseR * rand(0.85, 1.08);
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+
+    const boost = Math.max(0.15, 1.0 - Math.abs(h - 0.55) * 1.5);
+    let g = clamp(155 + Math.floor(90 * boost) + randi(-15, 20), 0, 255);
+    let b = clamp(185 + Math.floor(70 * boost) + randi(-15, 35), 0, 255);
+    if (Math.random() < 0.08) { g = 255 - randi(0, 35); b = clamp(230 + randi(0, 25), 0, 255); }
+    push(x, y, z, 255, g, b);
+  }
+
+  // 蓬松填充 30%
+  for (let i = 0; i < TREE_POINTS - spiralN; i++) {
+    const h = Math.pow(Math.random(), 1.9);
+    const y = TREE_HEIGHT * h + 0.2 + rand(-0.08, 0.08);
+    let baseR = Math.pow(1 - h, 1.1) * 4.3;
+    baseR *= 1.0 + 0.65 * Math.max(0, Math.sin((h * 5.8 + 0.15) * TAU));
+    const r = baseR * Math.sqrt(Math.random());
+    const a = rand(0, TAU);
+    push(Math.cos(a) * r + rand(-0.08, 0.08), y, Math.sin(a) * r + rand(-0.08, 0.08), 255, randi(165, 225), randi(190, 250));
+  }
+
+  // 地面光环
+  const rings = [4.6, 6.0, 7.4, 8.8, 10.2, 11.4];
+  for (let i = 0; i < GROUND_POINTS; i++) {
+    const r = rings[randi(0, rings.length - 1)] + gauss() * 0.3;
+    const theta = rand(0, TAU);
+    const c = Math.random() < 0.15 ? randi(235, 255) : randi(190, 235);
+    push(Math.cos(theta) * r, -0.25, Math.sin(theta) * r, c, c, 255);
+  }
+
+  // 空中亮点
+  for (let i = 0; i < STAR_POINTS; i++) {
+    const base = randi(215, 255);
+    push(rand(-18, 18), rand(3, 18), rand(-18, 18), base, base, 255);
+  }
+
+  // 树顶爱心（隐式方程采样）
+  const scale = 0.9, topY = TREE_HEIGHT + 0.05;
+  let guard = 0;
+  for (let i = 0; i < HEART_POINTS && guard < 5e6; guard++) {
+    const x = rand(-1.3, 1.3), y = rand(-1.4, 1.4);
+    if (Math.pow(x * x + y * y - 1.0, 3) - x * x * Math.pow(y, 3) > 0) continue;
+    const dist = Math.hypot(x, y);
+    const factor = Math.max(0.35, 1.15 - 0.5 * dist);
+    push(x * scale * 0.8, topY + (y + 1.0) * scale * 0.5, rand(-0.18, 0.18),
+         255, clamp(Math.floor(130 * factor + 80), 120, 255), clamp(Math.floor(190 * factor + 70), 120, 255));
+    i++;
+  }
+
+  return {
+    x: new Float32Array(px), y: new Float32Array(py), z: new Float32Array(pz),
+    r: new Uint8Array(cr), g: new Uint8Array(cg), b: new Uint8Array(cb),
+    n: px.length
+  };
+}
+
+let gaussSpare = null;
+function gauss() {
+  if (gaussSpare !== null) { const v = gaussSpare; gaussSpare = null; return v; }
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  const m = Math.sqrt(-2 * Math.log(u));
+  gaussSpare = m * Math.sin(TAU * v);
+  return m * Math.cos(TAU * v);
+}
+
+/* ================= 画布 ================= */
+const canvas = document.getElementById("scene");
+const ctx = canvas.getContext("2d", { alpha: false });
+
+const off = document.createElement("canvas");
+off.width = W; off.height = H;
+const offCtx = off.getContext("2d", { alpha: false });
+const image = offCtx.createImageData(W, H);
+const data = image.data;
+const data32 = new Uint32Array(data.buffer);
+const zbuf = new Float32Array(W * H);      /* 深度缓冲：近处粒子遮住远处，颜色不被叠加冲白 */
+
+const glow = document.createElement("canvas");
+glow.width = W >> 2; glow.height = H >> 2;
+const glowCtx = glow.getContext("2d");
+
+const P = makeParticles();
+
+/* ================= 状态 ================= */
+let angle = 0, last = 0, scale = 1, ox = 0, oy = 0, dpr = 1, snowBoost = 0;
+
+/* ================= 雪花 ================= */
+const flakes = [];
+function spawnFlake(f) {
+  f.x = rand(0, W);
+  f.y = rand(-80, -10);
+  f.rad = rand(10, 16);
+  f.spd = rand(30, 45);
+  f.max = (H + 80 - f.y) / f.spd;
+  f.life = f.max;
+}
+for (let i = 0; i < SNOW_COUNT; i++) {
+  const f = {};
+  spawnFlake(f);
+  f.y = rand(-20, H);
+  f.life = f.max * (1 - f.y / H);
+  flakes.push(f);
+}
+
+/* ================= 自适应 ================= */
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(canvas.clientWidth * dpr);
+  canvas.height = Math.round(canvas.clientHeight * dpr);
+  scale = Math.min(canvas.width / W, canvas.height / H);
+  ox = (canvas.width - W * scale) / 2;
+  oy = (canvas.height - H * scale) / 2;
+}
+window.addEventListener("resize", resize);
+
+/* ================= 每帧渲染粒子 ================= */
+function renderParticles() {
+  data32.fill(0xff000000);
+  zbuf.fill(1e9);
+
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const cp = Math.cos(PITCH), sp = Math.sin(PITCH);
+  const cx = W / 2, cy = H / 2, focal = H * 0.63;
+
+  for (let i = 0; i < P.n; i++) {
+    const X = P.x[i], Y = P.y[i], Z = P.z[i];
+    const xz = X * ca - Z * sa;
+    const zz = X * sa + Z * ca;
+    const yp = Y * cp - zz * sp;
+    const zp = Y * sp + zz * cp + CAM_DIST;
+    if (zp <= 0.1) continue;
+
+    const f = focal / zp;
+    const sx = (cx + xz * f) | 0;
+    const sy = (cy - (yp - CAM_HEIGHT) * f) | 0;
+    if (sx < 1 || sx >= W - 1 || sy < 1 || sy >= H - 1) continue;
+
+    /* 与原版一致：近处 size 2、远处 size 1 的实心圆点 */
+    const rad = zp * 0.13 > 2.6 ? 0 : 1;
+    const R = P.r[i], G = P.g[i], B = P.b[i];
+    const base = sy * W + sx;
+
+    for (let dy = 0; dy <= rad; dy++) {
+      const row = base + dy * W;
+      for (let dx = 0; dx <= rad; dx++) {
+        const p = row + dx;
+        if (zp < zbuf[p]) {
+          zbuf[p] = zp;
+          const q = p * 4;
+          data[q] = R; data[q + 1] = G; data[q + 2] = B; data[q + 3] = 255;
+        }
+      }
+    }
+  }
+
+  offCtx.putImageData(image, 0, 0);
+}
+
+/* ================= 雪花绘制 ================= */
+function drawSnow(dt) {
+  const boosted = 1 + snowBoost;
+  for (const f of flakes) {
+    f.y += f.spd * dt;
+    f.life -= dt;
+    if (f.life <= 0 || f.y > H + 50) spawnFlake(f);
+  }
+  const s = scale * dpr;
+  for (const f of flakes) {
+    const phase = f.life / f.max;
+    const alpha = clamp(phase > 0.3 ? 1 : phase / 0.3, 0, 1) * 0.85 * boosted;
+    if (alpha <= 0.01) continue;
+    const sx = ox + f.x * s, sy = oy + f.y * s, sr = f.rad * s;
+    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, sr);
+    g.addColorStop(0, "rgba(255,255,255," + (0.95 * alpha).toFixed(3) + ")");
+    g.addColorStop(0.38, "rgba(255,255,255," + (0.4 * alpha).toFixed(3) + ")");
+    g.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, TAU);
+    ctx.fill();
+  }
+  snowBoost *= 0.94;
+}
+
+/* ================= 文字 ================= */
+function drawText() {
+  const s = scale * dpr;
+  const fs = 45 * s;
+  ctx.save();
+  ctx.textBaseline = "top";
+  ctx.font = "italic " + fs + "px 'Segoe Script','Brush Script MT','Monotype Corsiva',cursive";
+  ctx.fillStyle = "#fff";
+  ctx.shadowColor = "rgba(255,255,255,0.8)";
+  ctx.shadowBlur = fs * 0.3;
+
+  const x = ox + 40 * s;
+  let y = oy + (H / 3) * s;
+  ctx.fillText("Merry Christmas", x, y);
+  if (SIGNATURE) {
+    y += fs * 1.35;
+    ctx.font = "italic " + (fs * 0.92) + "px 'Segoe Script','Brush Script MT','Monotype Corsiva',cursive";
+    ctx.fillText(SIGNATURE, x, y);
+  }
+  ctx.restore();
+}
+
+/* ================= 主循环 ================= */
+function loop(ts) {
+  if (!last) last = ts;
+  const dt = Math.min(0.05, (ts - last) / 1000);
+  last = ts;
+  angle += SPIN * dt;
+
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  renderParticles();
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(off, ox, oy, W * scale, H * scale);
+
+  // 光晕：缩到 1/4 再放大叠加，得到柔和 bloom
+  glowCtx.clearRect(0, 0, glow.width, glow.height);
+  glowCtx.drawImage(off, 0, 0, glow.width, glow.height);
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = 0.2;
+  ctx.drawImage(glow, ox, oy, W * scale, H * scale);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+
+  drawText();
+  drawSnow(dt);
+  requestAnimationFrame(loop);
+}
+
+/* ================= 启动 ================= */
+resize();
+canvas.addEventListener("pointerdown", () => { snowBoost = 0.9; });
+setTimeout(() => document.getElementById("hint").classList.add("hide"), 5000);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
