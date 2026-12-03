@@ -56,29 +56,6 @@
   }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-  /* 抓图预览层 */
-  #shotLayer {
-    position: fixed; inset: 0; z-index: 12; display: none;
-    align-items: center; justify-content: center;
-    background: rgba(0,0,8,.86); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-    padding: 18px; box-sizing: border-box;
-  }
-  #shotLayer.on { display: flex; }
-  .shotBox { max-width: 100%; max-height: 100%; display: flex; flex-direction: column; gap: 12px; align-items: center; }
-  #shotImg {
-    max-width: 100%; max-height: 68vh; border-radius: 10px;
-    box-shadow: 0 12px 40px rgba(0,0,0,.6); border: 1px solid rgba(140,190,255,.28);
-    background: #000;
-  }
-  .shotTip { color: rgba(220,235,255,.62); font: 12px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; text-align: center; }
-  .shotBtns { display: flex; gap: 12px; font: 13px/1 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
-  .shotBtns a, .shotBtns button {
-    -webkit-tap-highlight-color: transparent; cursor: pointer; text-decoration: none;
-    padding: 10px 20px; border-radius: 999px; border: 1px solid rgba(150,200,255,.45);
-    color: #eaf4ff; background: rgba(40,70,120,.55);
-  }
-  .shotBtns a { background: rgba(70,120,190,.7); border-color: rgba(180,220,255,.7); }
-
   /* 照片仓库 */
   #photoLayer {
     position: fixed; inset: 0; z-index: 14; display: none;
@@ -132,16 +109,6 @@
 </div>
 <div id="flash"></div>
 <div id="toast"></div>
-<div id="shotLayer">
-  <div class="shotBox">
-    <img id="shotImg" alt="圣诞树抓图">
-    <div class="shotTip">已自动下载到“下载”文件夹；若没看到，点下面的按钮或用右键另存</div>
-    <div class="shotBtns">
-      <a id="shotSave" download>保存图片</a>
-      <button id="shotClose" type="button">关闭</button>
-    </div>
-  </div>
-</div>
 
 <div id="photoLayer">
   <div class="pBox">
@@ -431,55 +398,107 @@ function toast(msg) {
   toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1600);
 }
 
-function gather() { burstGoal = 0; toast("聚合成圣诞树"); }
-function scatter() { burstGoal = 1; toast("散开成星云"); }
+function gather() { burstGoal = 0; focus = null; toast("聚合成圣诞树"); }
+function scatter() { burstGoal = 1; focus = null; toast("散开成星云"); }
 
-const shotLayer = document.getElementById("shotLayer");
-const shotImg = document.getElementById("shotImg");
-const shotSave = document.getElementById("shotSave");
-document.getElementById("shotClose").addEventListener("click", () => shotLayer.classList.remove("on"));
-shotLayer.addEventListener("click", (e) => { if (e.target === shotLayer) shotLayer.classList.remove("on"); });
+/* 抓图 = 抓树上的一张照片（不是截图）：挑离画面中心最近的那张，飞出来放大 */
+let focus = null;      /* { p, x0, y0, w0, h0, t } */
 
-function capture() {
+function photoRect(p) {
+  const s = scale * dpr;
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const cp = Math.cos(PITCH), sp = Math.sin(PITCH);
+  const cx = W / 2, cy = H / 2, focal = H * 0.63;
+  const X = Math.cos(p.theta) * p.r, Z = Math.sin(p.theta) * p.r;
+  const xz = X * ca - Z * sa, zz = X * sa + Z * ca;
+  const yp = p.y * cp - zz * sp;
+  const zp = p.y * sp + zz * cp + CAM_DIST;
+  if (zp <= 0.5) return null;
+  const f = focal / zp;
+  const w = 1.15 * f * s;
+  const h = w * (p.img.height / p.img.width || 1);
+  return { x: ox + (cx + xz * f) * s, y: oy + (cy - (yp - CAM_HEIGHT) * f) * s, w: w, h: h, zp: zp };
+}
+
+function exitFocus() { focus = null; }
+
+function grabPhoto() {
+  if (!photos.length) {
+    toast("树上还没有照片，先点「照片」上传几张");
+    return;
+  }
+  const ccx = canvas.width / 2, ccy = canvas.height / 2;
+  let best = null, bestD = Infinity;
+  for (const p of photos) {
+    const r = photoRect(p);
+    if (!r) continue;
+    const d = Math.hypot(r.x - ccx, r.y - ccy);
+    if (d < bestD) { bestD = d; best = { p: p, r: r }; }
+  }
+  if (!best) for (const p of photos) {
+    const r = photoRect(p);
+    if (r) { best = { p: p, r: r }; break; }
+  }
+  if (!best) { toast("没抓到，换个角度再试"); return; }
+
   flashEl.classList.add("on");
   setTimeout(() => flashEl.classList.remove("on"), 60);
-  /* 等一帧画完再取图，画面里不含白闪 */
-  requestAnimationFrame(() => {
-    try {
-      const url = canvas.toDataURL("image/png");
-        const d = new Date();
-        const pad = (n) => String(n).padStart(2, "0");
-        const name = "christmas-tree-" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) +
-                     "-" + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + ".png";
+  focus = { p: best.p, x0: best.r.x, y0: best.r.y, w0: best.r.w, h0: best.r.h, t: 0 };
+  toast("抓到照片 · 点屏幕返回");
+}
 
-        /* 预览层：即便浏览器拦了自动下载，也能手动保存 */
-        shotImg.src = url;
-        shotSave.href = url;
-        shotSave.download = name;
-        shotLayer.classList.add("on");
+/* 被抓住的那张从树上飞出来、放大到画面中央 */
+function drawFocus(dt) {
+  if (!focus) return;
+  focus.t = Math.min(1, focus.t + dt * 2.4);
+  const e = focus.t * focus.t * (3 - 2 * focus.t);
+  const img = focus.p.img;
 
-        /* 同时尝试直接下载 */
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = name;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        toast("已抓图：" + name);
-    } catch (e) {
-      toast("抓图失败：" + e.message);
-    }
-  });
+  ctx.fillStyle = "rgba(0,0,8," + (0.6 * e).toFixed(3) + ")";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  let bigW = Math.min(canvas.width * 0.78, canvas.height * 0.62 * (img.width / img.height));
+  const bigH = bigW * (img.height / img.width);
+  const tx = canvas.width / 2 - bigW / 2, ty = canvas.height / 2 - bigH / 2;
+  const x = focus.x0 + (tx - focus.x0) * e;
+  const y = focus.y0 + (ty - focus.y0) * e;
+  const w = focus.w0 + (bigW - focus.w0) * e;
+  const h = focus.h0 + (bigH - focus.h0) * e;
+
+  ctx.save();
+  ctx.globalAlpha = 0.35 + 0.65 * e;
+  ctx.shadowColor = "rgba(150,200,255,.85)";
+  ctx.shadowBlur = 22 * e + w * 0.06;
+  ctx.drawImage(img, x, y, w, h);
+  ctx.restore();
+
+  ctx.save();
+  ctx.strokeStyle = "rgba(210,235,255," + (0.45 + 0.5 * e).toFixed(2) + ")";
+  ctx.lineWidth = Math.max(2, w * 0.012);
+  ctx.strokeRect(x, y, w, h);
+  ctx.restore();
+
+  if (e > 0.55) {
+    ctx.save();
+    ctx.globalAlpha = (e - 0.55) / 0.45;
+    ctx.fillStyle = "rgba(225,238,255,.72)";
+    const fs = Math.max(12, 13 * dpr);
+    ctx.font = fs + "px -apple-system,'PingFang SC','Microsoft YaHei',sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("点屏幕返回 · 再按抓图换一张", canvas.width / 2, Math.min(ty + bigH + fs * 2.4, canvas.height - fs * 1.2));
+    ctx.restore();
+  }
 }
 
 document.getElementById("btnGather").addEventListener("click", (e) => { e.stopPropagation(); gather(); });
 document.getElementById("btnBurst").addEventListener("click", (e) => { e.stopPropagation(); scatter(); });
-document.getElementById("btnShot").addEventListener("click", (e) => { e.stopPropagation(); capture(); });
+document.getElementById("btnShot").addEventListener("click", (e) => { e.stopPropagation(); grabPhoto(); });
 
 window.addEventListener("keydown", (e) => {
   if (e.key === " " || e.code === "Space") { e.preventDefault(); gather(); }
   else if (e.key === "z" || e.key === "Z") { scatter(); }
-  else if (e.key === "x" || e.key === "X") { capture(); }
+  else if (e.key === "x" || e.key === "X") { grabPhoto(); }
+  else if (e.key === "Escape") { exitFocus(); }
 });
 
 /* ================= 照片仓库（IndexedDB，只存本机） ================= */
@@ -611,6 +630,7 @@ function drawPhotos() {
   const list = [];
 
   for (const p of photos) {
+    if (focus && focus.p === p && focus.t > 0.02) continue;   /* 被抓出来的那张单独画 */
     const X = Math.cos(p.theta) * p.r, Z = Math.sin(p.theta) * p.r;
     const xz = X * ca - Z * sa;
     const zz = X * sa + Z * ca;
@@ -719,13 +739,17 @@ function loop(ts) {
   drawPhotos();
   drawText();
   drawSnow(dt);
+  drawFocus(dt);
 
   requestAnimationFrame(loop);
 }
 
 /* ================= 启动 ================= */
 resize();
-canvas.addEventListener("pointerdown", () => { snowBoost = 0.9; });
+canvas.addEventListener("pointerdown", () => {
+  if (focus) { exitFocus(); return; }
+  snowBoost = 0.9;
+});
 setTimeout(() => document.getElementById("hint").classList.add("hide"), 5000);
 reloadPhotos().catch((e) => console.warn(e));
 requestAnimationFrame(loop);
