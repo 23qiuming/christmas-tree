@@ -17,11 +17,89 @@
     transition: opacity 1s ease; opacity: 1;
   }
   #hint.hide { opacity: 0; }
+
+  /* 控制条 */
+  #ctl {
+    position: fixed; left: 50%; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 26px);
+    transform: translateX(-50%);
+    display: flex; gap: 10px; z-index: 6;
+    font: 13px/1 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  #ctl button {
+    -webkit-tap-highlight-color: transparent;
+    display: flex; align-items: center; gap: 6px; white-space: nowrap;
+    padding: 9px 15px; border-radius: 999px; cursor: pointer;
+    color: rgba(235,245,255,.92);
+    background: rgba(20,30,50,.55);
+    border: 1px solid rgba(150,200,255,.30);
+    box-shadow: 0 4px 18px rgba(0,0,0,.45), inset 0 0 12px rgba(90,160,255,.16);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    transition: background .25s ease, border-color .25s ease, transform .15s ease;
+  }
+  #ctl button:hover { background: rgba(40,60,95,.72); border-color: rgba(180,220,255,.55); }
+  #ctl button:active { transform: scale(.94); }
+  /* 抓拍白闪 */
+  #flash {
+    position: fixed; inset: 0; background: #fff; opacity: 0;
+    pointer-events: none; z-index: 8;
+    transition: opacity .45s ease-out;
+  }
+  #flash.on { opacity: .85; transition: none; }
+  #toast {
+    position: fixed; left: 50%; top: 18%; transform: translate(-50%, -8px);
+    padding: 9px 18px; border-radius: 999px;
+    color: #eaf4ff; background: rgba(12,22,40,.72);
+    border: 1px solid rgba(150,200,255,.35);
+    font: 13px/1.4 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    opacity: 0; pointer-events: none; z-index: 9;
+    transition: opacity .3s ease, transform .3s ease;
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  /* 抓图预览层 */
+  #shotLayer {
+    position: fixed; inset: 0; z-index: 12; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(0,0,8,.86); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    padding: 18px; box-sizing: border-box;
+  }
+  #shotLayer.on { display: flex; }
+  .shotBox { max-width: 100%; max-height: 100%; display: flex; flex-direction: column; gap: 12px; align-items: center; }
+  #shotImg {
+    max-width: 100%; max-height: 68vh; border-radius: 10px;
+    box-shadow: 0 12px 40px rgba(0,0,0,.6); border: 1px solid rgba(140,190,255,.28);
+    background: #000;
+  }
+  .shotTip { color: rgba(220,235,255,.62); font: 12px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; text-align: center; }
+  .shotBtns { display: flex; gap: 12px; font: 13px/1 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .shotBtns a, .shotBtns button {
+    -webkit-tap-highlight-color: transparent; cursor: pointer; text-decoration: none;
+    padding: 10px 20px; border-radius: 999px; border: 1px solid rgba(150,200,255,.45);
+    color: #eaf4ff; background: rgba(40,70,120,.55);
+  }
+  .shotBtns a { background: rgba(70,120,190,.7); border-color: rgba(180,220,255,.7); }
 </style>
 </head>
 <body>
 <canvas id="scene"></canvas>
 <div id="hint">轻触屏幕 · 落一阵大雪</div>
+<div id="ctl">
+  <button id="btnGather" type="button">🎄 聚合</button>
+  <button id="btnBurst" type="button">✦ 散开</button>
+  <button id="btnShot" type="button">📷 抓图</button>
+</div>
+<div id="flash"></div>
+<div id="toast"></div>
+<div id="shotLayer">
+  <div class="shotBox">
+    <img id="shotImg" alt="圣诞树抓图">
+    <div class="shotTip">已自动下载到“下载”文件夹；若没看到，点下面的按钮或用右键另存</div>
+    <div class="shotBtns">
+      <a id="shotSave" download>保存图片</a>
+      <button id="shotClose" type="button">关闭</button>
+    </div>
+  </div>
+</div>
 <script>
 "use strict";
 
@@ -137,8 +215,22 @@ const glowCtx = glow.getContext("2d");
 
 const P = makeParticles();
 
+/* ================= 散开目标位置（爆炸星云，保留树的螺旋结构） ================= */
+const S = (function () {
+  const sx = new Float32Array(P.n), sy = new Float32Array(P.n), sz = new Float32Array(P.n);
+  for (let i = 0; i < P.n; i++) {
+    const k = 1.9 + Math.pow(Math.random(), 0.7) * 3.4;   /* 向外膨胀倍数 */
+    sx[i] = P.x[i] * k + rand(-2.2, 2.2);
+    sy[i] = (P.y[i] - 5.5) * k * 0.85 + 5.5 + rand(-1.8, 1.8);
+    sz[i] = P.z[i] * k + rand(-2.2, 2.2);
+  }
+  return { x: sx, y: sy, z: sz };
+})();
+
 /* ================= 状态 ================= */
 let angle = 0, last = 0, scale = 1, ox = 0, oy = 0, dpr = 1, snowBoost = 0;
+let burst = 0;          /* 0 = 完整圣诞树，1 = 完全散开成星云 */
+let burstGoal = 0;
 
 /* ================= 雪花 ================= */
 const flakes = [];
@@ -178,8 +270,18 @@ function renderParticles() {
   const cp = Math.cos(PITCH), sp = Math.sin(PITCH);
   const cx = W / 2, cy = H / 2, focal = H * 0.63;
 
+  const t = burst * burst * (3 - 2 * burst);   /* smoothstep，起落不生硬 */
+  const scattering = t > 0.002;
+  const pxAr = P.x, pyAr = P.y, pzAr = P.z;
+  const sxAr = S.x, syAr = S.y, szAr = S.z;
+
   for (let i = 0; i < P.n; i++) {
-    const X = P.x[i], Y = P.y[i], Z = P.z[i];
+    let X = pxAr[i], Y = pyAr[i], Z = pzAr[i];
+    if (scattering) {
+      X += (sxAr[i] - X) * t;
+      Y += (syAr[i] - Y) * t;
+      Z += (szAr[i] - Z) * t;
+    }
     const xz = X * ca - Z * sa;
     const zz = X * sa + Z * ca;
     const yp = Y * cp - zz * sp;
@@ -260,12 +362,78 @@ function drawText() {
   ctx.restore();
 }
 
+/* ================= 交互：聚合 / 散开 / 抓图 ================= */
+const flashEl = document.getElementById("flash");
+const toastEl = document.getElementById("toast");
+let toastTimer = 0;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1600);
+}
+
+function gather() { burstGoal = 0; toast("聚合成圣诞树"); }
+function scatter() { burstGoal = 1; toast("散开成星云"); }
+
+const shotLayer = document.getElementById("shotLayer");
+const shotImg = document.getElementById("shotImg");
+const shotSave = document.getElementById("shotSave");
+document.getElementById("shotClose").addEventListener("click", () => shotLayer.classList.remove("on"));
+shotLayer.addEventListener("click", (e) => { if (e.target === shotLayer) shotLayer.classList.remove("on"); });
+
+function capture() {
+  flashEl.classList.add("on");
+  setTimeout(() => flashEl.classList.remove("on"), 60);
+  /* 等一帧画完再取图，画面里不含白闪 */
+  requestAnimationFrame(() => {
+    try {
+      const url = canvas.toDataURL("image/png");
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        const name = "christmas-tree-" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) +
+                     "-" + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + ".png";
+
+        /* 预览层：即便浏览器拦了自动下载，也能手动保存 */
+        shotImg.src = url;
+        shotSave.href = url;
+        shotSave.download = name;
+        shotLayer.classList.add("on");
+
+        /* 同时尝试直接下载 */
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        toast("已抓图：" + name);
+    } catch (e) {
+      toast("抓图失败：" + e.message);
+    }
+  });
+}
+
+document.getElementById("btnGather").addEventListener("click", (e) => { e.stopPropagation(); gather(); });
+document.getElementById("btnBurst").addEventListener("click", (e) => { e.stopPropagation(); scatter(); });
+document.getElementById("btnShot").addEventListener("click", (e) => { e.stopPropagation(); capture(); });
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === " " || e.code === "Space") { e.preventDefault(); gather(); }
+  else if (e.key === "z" || e.key === "Z") { scatter(); }
+  else if (e.key === "x" || e.key === "X") { capture(); }
+});
+
 /* ================= 主循环 ================= */
 function loop(ts) {
   if (!last) last = ts;
   const dt = Math.min(0.05, (ts - last) / 1000);
   last = ts;
-  angle += SPIN * dt;
+  angle += SPIN * dt * (1 + burst * 0.6);
+
+  /* 聚合 / 散开 过渡 */
+  if (burst < burstGoal) burst = Math.min(burstGoal, burst + dt * 1.1);
+  else if (burst > burstGoal) burst = Math.max(burstGoal, burst - dt * 1.1);
 
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -287,6 +455,7 @@ function loop(ts) {
 
   drawText();
   drawSnow(dt);
+
   requestAnimationFrame(loop);
 }
 
