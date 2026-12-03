@@ -135,6 +135,7 @@ const TREE_POINTS = 50000, GROUND_POINTS = 4000, STAR_POINTS = 1200, HEART_POINT
 const SNOW_COUNT = 10;
 const SIGNATURE = "一只酥";           /* ← 署名，改成你自己的；留空则不显示 */
 const SPIN = 0.27;                 /* 每秒旋转弧度（原版 0.0045/帧@60fps） */
+const PHOTO_SIZE = 2.4;            /* 挂在树上的照片宽度（世界单位），越大越显眼 */
 
 const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -415,7 +416,7 @@ function photoRect(p) {
   const zp = p.y * sp + zz * cp + CAM_DIST;
   if (zp <= 0.5) return null;
   const f = focal / zp;
-  const w = 1.15 * f * s;
+  const w = PHOTO_SIZE * f * s;
   const h = w * (p.img.height / p.img.width || 1);
   return { x: ox + (cx + xz * f) * s, y: oy + (cy - (yp - CAM_HEIGHT) * f) * s, w: w, h: h, zp: zp };
 }
@@ -641,8 +642,8 @@ function drawPhotos() {
     const f = focal / zp;
     const sx = ox + (cx + xz * f) * s;
     const sy = oy + (cy - (yp - CAM_HEIGHT) * f) * s;
-    const w = 1.15 * f * s;
-    if (w < 6) continue;
+    const w = PHOTO_SIZE * f * s;
+    if (w < 10) continue;
     const h = w * (p.img.height / p.img.width || 1);
     list.push({ p: p, zp: zp, sx: sx, sy: sy, w: w, h: h });
   }
