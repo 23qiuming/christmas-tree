@@ -136,6 +136,7 @@ const SNOW_COUNT = 10;
 const SIGNATURE = "一只酥";           /* ← 署名，改成你自己的；留空则不显示 */
 const SPIN = 0.27;                 /* 每秒旋转弧度（原版 0.0045/帧@60fps） */
 const PHOTO_SIZE = 0.4;            /* 挂在树上的照片宽度（世界单位），越大越显眼 */
+const PHOTO_BURST_SIZE = 0.46;     /* 散开漂浮时的照片宽度：约为原来散开尺寸的 1/4，只影响散开态 */
 
 const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -393,25 +394,49 @@ function scatter() { burstGoal = 1; focus = null; toast("散开成星云"); }
 /* 抓图 = 抓树上的一张照片（不是截图）：挑离画面中心最近的那张，飞出来放大 */
 let focus = null;      /* { p, x0, y0, w0, h0, t } */
 
-function photoRect(p) {
-  const s = scale * dpr;
+/* 照片的空间位置：聚合时贴在树上（自己慢慢漂，不跟树转），散开时铺满整屏漂浮 */
+function photoWorld(p) {
   const b = burst;
   const cp = Math.cos(PITCH), sp = Math.sin(PITCH);
-  const cx = W / 2, cy = H / 2, focal = H * 0.63;
-  const spread = 1 + b * 1.15;
-  /* 照片不跟圣诞树一起转，各自在原地慢慢漂 */
+  /* 树上位置 */
   const th = p.theta + Math.sin(tNow * 0.14 + p.ph) * 0.28;
-  const rr = p.r * spread * (1 + 0.07 * Math.sin(tNow * 0.19 + p.ph * 1.3));
-  const X = Math.cos(th) * rr, Z = Math.sin(th) * rr;
-  const py = p.y + Math.sin(tNow * 0.26 + p.ph) * 0.6 + b * (1.6 + Math.sin(tNow * 0.8 + p.ph) * 2.2);
-  const xz = X, zz = Z;
-  const yp = py * cp - zz * sp;
-  const zp = py * sp + zz * cp + CAM_DIST;
+  const rr = p.r * (1 + 0.07 * Math.sin(tNow * 0.19 + p.ph * 1.3));
+  const tx = Math.cos(th) * rr;
+  const tz = Math.sin(th) * rr;
+  const ty = p.y + Math.sin(tNow * 0.26 + p.ph) * 0.6;
+  /* 散开位置：各占一格 + 缓慢起伏，于是整屏都在飘 */
+  const sx = p.bx + Math.sin(tNow * 0.31 + p.ph * 1.7) * 0.9;
+  const sz = p.bz + Math.cos(tNow * 0.24 + p.ph) * 0.7;
+  const sy = p.by + Math.sin(tNow * 0.37 + p.ph * 2.3) * 1.1;
+  return {
+    xz: tx + (sx - tx) * b,
+    zz: tz + (sz - tz) * b,
+    py: ty + (sy - ty) * b,
+    cp: cp, sp: sp
+  };
+}
+
+/* 投影到屏幕：返回中心点、当前宽度与缩放因子 */
+function photoScreen(p) {
+  const w3 = photoWorld(p);
+  const zp = w3.py * w3.sp + w3.zz * w3.cp + CAM_DIST;
   if (zp <= 0.5) return null;
+  const s = scale * dpr;
+  const focal = H * 0.63, cx = W / 2, cy = H / 2;
   const f = focal / zp;
-  const w = PHOTO_SIZE * (1 + b * 3.6) * f * s;
-  const h = w * (p.img.height / p.img.width || 1);
-  return { x: ox + (cx + xz * f) * s, y: oy + (cy - (yp - CAM_HEIGHT) * f) * s, w: w, h: h, zp: zp };
+  const yp = w3.py * w3.cp - w3.zz * w3.sp;
+  const size = PHOTO_SIZE + (PHOTO_BURST_SIZE - PHOTO_SIZE) * burst;
+  const w = size * f * s;
+  return {
+    x: ox + (cx + w3.xz * f) * s,
+    y: oy + (cy - (yp - CAM_HEIGHT) * f) * s,
+    w: w, h: w * (p.img.height / p.img.width || 1), zp: zp
+  };
+}
+
+function photoRect(p) {
+  const r = photoScreen(p);
+  return r ? { x: r.x, y: r.y, w: r.w, h: r.h, zp: r.zp } : null;
 }
 
 function exitFocus() { focus = null; }
@@ -555,7 +580,33 @@ function photoSlot(i) {
   const y = 2.2 + u * 8.8;
   const hh = clamp((y - 0.2) / TREE_HEIGHT, 0, 1);
   const baseR = Math.pow(1 - hh, 1.1) * 3.2 * (1 + 0.65 * Math.max(0, Math.sin((hh * 5.8 + 0.15) * TAU)));
-  return { theta: (i * 2.3999632297) % TAU, y: y, r: baseR * 1.04, ph: i * 1.71 + (i % 3) * 0.9 };
+  /* 散开后各自飞去的那片区域：横向铺满整屏、纵向铺满上下、前后略微错开 */
+  return {
+    theta: (i * 2.3999632297) % TAU, y: y, r: baseR * 1.04, ph: i * 1.71 + (i % 3) * 0.9
+  };
+}
+
+/* 散开时的落点：把整屏切成格子，每张占一格、格内随机偏移，于是铺满整个画面而不扎堆 */
+function burstTarget(i, n) {
+  const cols = Math.max(1, Math.ceil(Math.sqrt(n * 1.7)));
+  const rows = Math.max(1, Math.ceil(n / cols));
+  const rnd = (k) => {
+    const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const col = i % cols, row = Math.floor(i / cols);
+  let sx = (col + 0.5 + (rnd(1) - 0.5) * 0.62) / cols;
+  let sy = (row + 0.5 + (rnd(2) - 0.5) * 0.62) / rows;
+  sx = clamp(sx, 0.07, 0.93);
+  sy = clamp(sy, 0.10, 0.86);
+  /* 由「想落在屏幕哪个位置」反推世界坐标：先定一个深度，再把屏幕点反投影回去 */
+  const cp = Math.cos(PITCH), sp = Math.sin(PITCH);
+  const depth = 10 + rnd(3) * 4.5;                     /* 10 ~ 14.5，制造一点远近差 */
+  const f = (H * 0.63) / depth;
+  const xz = ((sx - 0.5) * W) / f;
+  const yp = CAM_HEIGHT + ((0.5 - sy) * H) / f;
+  const D = depth - CAM_DIST;
+  return { bx: xz, by: sp * D + cp * yp, bz: cp * D - sp * yp, depth: depth };
 }
 
 function fileToDataURL(file, maxSide, quality) {
@@ -604,7 +655,9 @@ async function reloadPhotos() {
     img.src = items[i].data;
     try { await img.decode(); } catch (e) { continue; }
     const slot = photoSlot(i);
-    photos.push({ id: items[i].id, img: img, theta: slot.theta, y: slot.y, r: slot.r, ph: slot.ph });
+    const bt = burstTarget(i, items.length);
+    photos.push({ id: items[i].id, img: img, theta: slot.theta, y: slot.y, r: slot.r, ph: slot.ph,
+                  bx: bt.bx, by: bt.by, bz: bt.bz });
   }
   renderGrid(items);
   btnPhoto.textContent = items.length ? ("🖼 照片 " + items.length) : "🖼 照片";
@@ -616,36 +669,18 @@ function drawPhotos() {
   if (!photos.length) return;
 
   const s = scale * dpr;
-  const b = burst;                                  /* 散开程度：照片跟着粒子一起漂出去 */
-  const cp = Math.cos(PITCH), sp = Math.sin(PITCH);
-  const cx = W / 2, cy = H / 2, focal = H * 0.63;
+  const b = burst;                                  /* 散开程度 */
   const list = [];
 
   for (const p of photos) {
     if (focus && focus.p === p && focus.t > 0.02) continue;   /* 被抓出来的那张单独画 */
-    /* 照片不跟树一起转：自己的方位角只做很慢的自由漂移 */
-    const spread = 1 + b * 1.15;
-    const th = p.theta + Math.sin(tNow * 0.14 + p.ph) * 0.28;
-    const rr = p.r * spread * (1 + 0.07 * Math.sin(tNow * 0.19 + p.ph * 1.3));
-    const X = Math.cos(th) * rr;
-    const Z = Math.sin(th) * rr;
-    const py = p.y + Math.sin(tNow * 0.26 + p.ph) * 0.6
-             + b * (1.6 + Math.sin(tNow * 0.8 + p.ph) * 2.2);   /* 漂浮起伏 */
-    const xz = X;
-    const zz = Z;
-    const yp = py * cp - zz * sp;
-    const zp = py * sp + zz * cp + CAM_DIST;
-    if (zp <= 0.5) continue;
-
-    const f = focal / zp;
-    const sx = ox + (cx + xz * f) * s;
-    const sy = oy + (cy - (yp - CAM_HEIGHT) * f) * s;
-    const w = PHOTO_SIZE * (1 + b * 3.6) * f * s;
-    if (w < 3) continue;
-    const h = w * (p.img.height / p.img.width || 1);
-    /* 自由漂浮：常态也有一点点轻摆 */
+    const r = photoScreen(p);
+    if (!r) continue;
+    const w = r.w;
+    if (w < 2) continue;
+    /* 自由漂浮：轻摆；散开后摆动稍大一点 */
     const rot = Math.sin(tNow * 0.45 + p.ph * 1.7) * 0.045 + b * Math.sin(tNow * 0.9 + p.ph * 1.7) * 0.16;
-    list.push({ p: p, zp: zp, sx: sx, sy: sy, w: w, h: h, rot: rot });
+    list.push({ p: p, zp: r.zp, sx: r.x, sy: r.y, w: w, h: r.h, rot: rot });
   }
 
   list.sort((a, b2) => b2.zp - a.zp);
