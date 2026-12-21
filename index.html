@@ -144,7 +144,7 @@ const SPIN = 0.27;                 /* 每秒旋转弧度（原版 0.0045/帧@60f
 const PHOTO_SIZE = 0.4;            /* 挂在树上的照片宽度（世界单位），越大越显眼 */
 const PHOTO_BURST_SIZE = 0.46;     /* 散开漂浮时的照片宽度：约为原来散开尺寸的 1/4，只影响散开态 */
 /* 分享版照片：导出「分享」时会把本地照片写进这里，别人打开也能看到（图片 URL 或 dataURL 都行） */
-const PRESET_PHOTOS = [];
+const PRESET_PHOTOS = [{"src":"photo1.jpg","b":38728},{"src":"photo2.jpg","b":54716},{"src":"photo3.jpg","b":70196},{"src":"photo4.jpg","b":73676},{"src":"photo5.jpg","b":131172},{"src":"photo6.jpg","b":134308},{"src":"photo7.jpg","b":137576},{"src":"photo8.jpg","b":138560}];
 
 const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -676,12 +676,15 @@ function renderGrid(items) {
 async function reloadPhotos() {
   let items = [];
   try { items = await dbGetAll(); } catch (e) { console.warn(e); }
-  /* 分享版自带照片：和本机照片合并，按内容去重，自己机器上不会重复显示 */
+  /* 分享版自带照片：和本机照片合并，同一张（原图字节数一致）不重复显示 */
   if (PRESET_PHOTOS.length) {
-    const seen = new Set(items.map((it) => it.data));
-    PRESET_PHOTOS.forEach((src, i) => {
-      if (!src || seen.has(src)) return;
-      seen.add(src);
+    const seenData = new Set(items.map((it) => it.data));
+    const seenB64 = new Set(items.map((it) => (it.data && it.data.length > 23 ? it.data.length - 23 : -1)));
+    PRESET_PHOTOS.forEach((p, i) => {
+      const src = typeof p === "string" ? p : (p && p.src);
+      if (!src || seenData.has(src)) return;
+      if (p && p.b && seenB64.has(p.b)) return;
+      seenData.add(src);
       items.push({ id: "preset-" + i, data: src, name: "分享照片", ts: -1e12 + i });
     });
   }
@@ -810,12 +813,32 @@ document.getElementById("pClear").addEventListener("click", async () => {
   toast("照片已清空");
 });
 
-/* ================= 导出分享版（把本机照片打包进一个 HTML 文件） ================= */
+/* ================= 导出分享版（把照片打包进一个 HTML 文件） ================= */
+function toDataURL(src) {
+  return new Promise((res, rej) => {
+    if (src.indexOf("data:") === 0) { res(src); return; }
+    fetch(src, { cache: "no-store" })
+      .then((r) => r.blob())
+      .then((b) => {
+        const fr = new FileReader();
+        fr.onload = () => res(fr.result);
+        fr.onerror = rej;
+        fr.readAsDataURL(b);
+      })
+      .catch(rej);
+  });
+}
+
 async function exportShare() {
-  const mine = [];
+  let mine = [];
   try { mine = await dbGetAll(); } catch (e) { console.warn(e); }
-  const list = mine.length ? mine.map((r) => r.data) : PRESET_PHOTOS.slice();
-  if (!list.length) { toast("还没有照片，先上传几张再分享"); return; }
+  const raw = mine.length
+    ? mine.map((r) => r.data)
+    : PRESET_PHOTOS.map((p) => (typeof p === "string" ? p : (p && p.src))).filter(Boolean);
+  if (!raw.length) { toast("还没有照片，先上传几张再分享"); return; }
+  const list = [];
+  for (const s of raw) { try { list.push(await toDataURL(s)); } catch (e) { console.warn(e); } }
+  if (!list.length) { toast("照片读取失败，稍后再试"); return; }
 
   toast("正在打包分享版…");
   let src = "";
