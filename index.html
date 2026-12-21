@@ -405,9 +405,9 @@ function photoWorld(p) {
   const tz = Math.sin(th) * rr;
   const ty = p.y + Math.sin(tNow * 0.26 + p.ph) * 0.6;
   /* 散开位置：各占一格 + 缓慢起伏，于是整屏都在飘 */
-  const sx = p.bx + Math.sin(tNow * 0.31 + p.ph * 1.7) * 0.9;
-  const sz = p.bz + Math.cos(tNow * 0.24 + p.ph) * 0.7;
-  const sy = p.by + Math.sin(tNow * 0.37 + p.ph * 2.3) * 1.1;
+  const sx = p.bx + Math.sin(tNow * 0.52 + p.ph * 1.7) * 1.25;
+  const sz = p.bz + Math.cos(tNow * 0.42 + p.ph) * 0.85;
+  const sy = p.by + Math.sin(tNow * 0.61 + p.ph * 2.3) * 1.45;
   return {
     xz: tx + (sx - tx) * b,
     zz: tz + (sz - tz) * b,
@@ -441,29 +441,48 @@ function photoRect(p) {
 
 function exitFocus() { focus = null; }
 
+let lastGrabId = null;   /* 上一张抓过的，随机时尽量不重复 */
+
 function grabPhoto() {
   if (!photos.length) {
     toast("树上还没有照片，先点「照片」上传几张");
     return;
   }
-  const ccx = canvas.width / 2, ccy = canvas.height / 2;
-  let best = null, bestD = Infinity;
-  for (const p of photos) {
-    const r = photoRect(p);
-    if (!r) continue;
-    const d = Math.hypot(r.x - ccx, r.y - ccy);
-    if (d < bestD) { bestD = d; best = { p: p, r: r }; }
+  let best = null;
+  if (burst > 0.5) {
+    /* 散开漂浮时：整屏照片随时在动，按画面中心抓没意义，改成随机抓一张 */
+    const pool = [];
+    for (const p of photos) {
+      const r = photoRect(p);
+      if (r) pool.push({ p: p, r: r });
+    }
+    if (pool.length) {
+      let cand = pool.filter((x) => x.p.id !== lastGrabId);
+      if (!cand.length) cand = pool;
+      best = cand[Math.floor(Math.random() * cand.length)];
+    }
+  } else {
+    /* 聚合在树上时：抓离画面中心最近的那张 */
+    const ccx = canvas.width / 2, ccy = canvas.height / 2;
+    let bestD = Infinity;
+    for (const p of photos) {
+      const r = photoRect(p);
+      if (!r) continue;
+      const d = Math.hypot(r.x - ccx, r.y - ccy);
+      if (d < bestD) { bestD = d; best = { p: p, r: r }; }
+    }
+    if (!best) for (const p of photos) {
+      const r = photoRect(p);
+      if (r) { best = { p: p, r: r }; break; }
+    }
   }
-  if (!best) for (const p of photos) {
-    const r = photoRect(p);
-    if (r) { best = { p: p, r: r }; break; }
-  }
-  if (!best) { toast("没抓到，换个角度再试"); return; }
+  if (!best) { toast("没抓到，稍等一下再按"); return; }
 
+  lastGrabId = best.p.id;
   flashEl.classList.add("on");
   setTimeout(() => flashEl.classList.remove("on"), 60);
   focus = { p: best.p, x0: best.r.x, y0: best.r.y, w0: best.r.w, h0: best.r.h, t: 0 };
-  toast("抓到照片 · 点屏幕返回");
+  toast(burst > 0.5 ? "随机抓到一张 · 点屏幕返回" : "抓到照片 · 点屏幕返回");
 }
 
 /* 被抓住的那张从树上飞出来、放大到画面中央 */
