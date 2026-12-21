@@ -8,7 +8,8 @@
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><text y='54' font-size='54'>🎄</text></svg>">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+      #scene.dragging { cursor: grabbing; }
   #hint {
     position: fixed; left: 0; right: 0; bottom: max(10px, env(safe-area-inset-bottom));
     text-align: center; color: rgba(255,255,255,.32);
@@ -100,7 +101,7 @@
 </head>
 <body>
 <canvas id="scene"></canvas>
-<div id="hint">轻触屏幕 · 落一阵大雪</div>
+<div id="hint">左右拖拽旋转 · 轻触屏幕落雪</div>
 <div id="ctl">
   <button id="btnGather" type="button">🎄 聚合</button>
   <button id="btnBurst" type="button">✦ 散开</button>
@@ -243,6 +244,8 @@ const S = (function () {
 
 /* ================= 状态 ================= */
 let angle = 0, last = 0, scale = 1, ox = 0, oy = 0, dpr = 1, snowBoost = 0;
+/* 拖拽旋转：dragging 按住、dragMoved 判断是拖还是点、spinVel 松手后的惯性、spinHold 暂停自动旋转的秒数 */
+let dragging = false, dragLastX = 0, dragMoved = 0, spinVel = 0, spinHold = 0;
 let burst = 0;          /* 0 = 完整圣诞树，1 = 完全散开成星云 */
 let tNow = 0;           /* 累计时间（秒），给照片漂浮用 */
 let burstGoal = 0;
@@ -796,7 +799,14 @@ function loop(ts) {
   const dt = Math.min(0.05, (ts - last) / 1000);
   last = ts;
   tNow += dt;
-  angle += SPIN * dt * (1 + burst * 0.6);
+  /* 自动旋转；拖拽时手接管，松手后惯性滑一会儿，再回到自动旋转 */
+  spinHold = Math.max(0, spinHold - dt);
+  if (!dragging) {
+    const auto = spinHold > 0 ? 0 : SPIN * (1 + burst * 0.6);
+    angle += (auto + spinVel) * dt;
+    spinVel *= Math.pow(0.05, dt);
+    if (Math.abs(spinVel) < 0.002) spinVel = 0;
+  }
 
   /* 聚合 / 散开 过渡 */
   if (burst < burstGoal) burst = Math.min(burstGoal, burst + dt * 1.1);
@@ -830,9 +840,45 @@ function loop(ts) {
 
 /* ================= 启动 ================= */
 resize();
-canvas.addEventListener("pointerdown", () => {
+canvas.addEventListener("pointerdown", (e) => {
   if (focus) { exitFocus(); return; }
-  snowBoost = 0.9;
+  dragging = true;
+  dragLastX = e.clientX;
+  dragMoved = 0;
+  spinVel = 0;
+  canvas.classList.add("dragging");
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+});
+
+canvas.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  const dx = e.clientX - dragLastX;
+  dragLastX = e.clientX;
+  dragMoved += Math.abs(dx);
+  /* 聚合在树上时才允许手动转，散开成星云时拖拽不转 */
+  if (burst < 0.5) {
+    angle -= dx * 0.0055;
+    spinVel = clamp(-dx * 1.4, -3.2, 3.2);
+    spinHold = 4;
+  }
+});
+
+canvas.addEventListener("pointerup", (e) => {
+  if (!dragging) return;
+  dragging = false;
+  canvas.classList.remove("dragging");
+  try { canvas.releasePointerCapture(e.pointerId); } catch (err) {}
+  if (dragMoved < 6) {          /* 没怎么动，算轻点：落雪 */
+    snowBoost = 0.9;
+    spinVel = 0;
+    spinHold = 0;
+  }
+});
+
+canvas.addEventListener("pointercancel", () => {
+  dragging = false;
+  spinVel = 0;
+  canvas.classList.remove("dragging");
 });
 setTimeout(() => document.getElementById("hint").classList.add("hide"), 5000);
 reloadPhotos().catch((e) => console.warn(e));
