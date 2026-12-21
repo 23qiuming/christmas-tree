@@ -24,13 +24,13 @@
     position: fixed; left: 50%; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 26px);
     transform: translateX(-50%);
     display: flex; gap: 10px; z-index: 6;
+    flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 20px);
     font: 13px/1 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
   }
   #ctl button {
     -webkit-tap-highlight-color: transparent;
     display: flex; align-items: center; gap: 6px; white-space: nowrap;
-    padding: 9px 15px; border-radius: 999px; cursor: pointer;
-    color: rgba(235,245,255,.92);
+    padding: 9px 15px; border-radius: 999px; cursor: pointer;    color: rgba(235,245,255,.92);
     background: rgba(20,30,50,.55);
     border: 1px solid rgba(150,200,255,.30);
     box-shadow: 0 4px 18px rgba(0,0,0,.45), inset 0 0 12px rgba(90,160,255,.16);
@@ -39,6 +39,10 @@
   }
   #ctl button:hover { background: rgba(40,60,95,.72); border-color: rgba(180,220,255,.55); }
   #ctl button:active { transform: scale(.94); }
+  @media (max-width: 520px) {
+    #ctl { gap: 7px; }
+    #ctl button { padding: 8px 11px; font-size: 12px; gap: 4px; }
+  }
   /* 抓拍白闪 */
   #flash {
     position: fixed; inset: 0; background: #fff; opacity: 0;
@@ -107,6 +111,7 @@
   <button id="btnBurst" type="button">✦ 散开</button>
   <button id="btnShot" type="button">📷 抓图</button>
   <button id="btnPhoto" type="button">🖼 照片</button>
+  <button id="btnShare" type="button">⇪ 分享</button>
 </div>
 <div id="flash"></div>
 <div id="toast"></div>
@@ -138,6 +143,8 @@ const SIGNATURE = "一只酥";           /* ← 署名，改成你自己的；�
 const SPIN = 0.27;                 /* 每秒旋转弧度（原版 0.0045/帧@60fps） */
 const PHOTO_SIZE = 0.4;            /* 挂在树上的照片宽度（世界单位），越大越显眼 */
 const PHOTO_BURST_SIZE = 0.46;     /* 散开漂浮时的照片宽度：约为原来散开尺寸的 1/4，只影响散开态 */
+/* 分享版照片：导出「分享」时会把本地照片写进这里，别人打开也能看到（图片 URL 或 dataURL 都行） */
+const PRESET_PHOTOS = [];
 
 const TAU = Math.PI * 2;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -669,6 +676,15 @@ function renderGrid(items) {
 async function reloadPhotos() {
   let items = [];
   try { items = await dbGetAll(); } catch (e) { console.warn(e); }
+  /* 分享版自带照片：和本机照片合并，按内容去重，自己机器上不会重复显示 */
+  if (PRESET_PHOTOS.length) {
+    const seen = new Set(items.map((it) => it.data));
+    PRESET_PHOTOS.forEach((src, i) => {
+      if (!src || seen.has(src)) return;
+      seen.add(src);
+      items.push({ id: "preset-" + i, data: src, name: "分享照片", ts: -1e12 + i });
+    });
+  }
   items.sort((a, b) => a.ts - b.ts);
 
   photos.length = 0;
@@ -781,6 +797,7 @@ pInput.addEventListener("change", async () => {
 pGrid.addEventListener("click", async (e) => {
   const b = e.target.closest(".del");
   if (!b) return;
+  if (String(b.dataset.id).indexOf("preset-") === 0) { toast("这是分享自带的照片，删不掉"); return; }
   await dbDel(b.dataset.id);
   await reloadPhotos();
   toast("已删除");
@@ -791,6 +808,47 @@ document.getElementById("pClear").addEventListener("click", async () => {
   await dbClear();
   await reloadPhotos();
   toast("照片已清空");
+});
+
+/* ================= 导出分享版（把本机照片打包进一个 HTML 文件） ================= */
+async function exportShare() {
+  const mine = [];
+  try { mine = await dbGetAll(); } catch (e) { console.warn(e); }
+  const list = mine.length ? mine.map((r) => r.data) : PRESET_PHOTOS.slice();
+  if (!list.length) { toast("还没有照片，先上传几张再分享"); return; }
+
+  toast("正在打包分享版…");
+  let src = "";
+  try {
+    const r = await fetch(location.href.split("#")[0], { cache: "no-store" });
+    src = await r.text();
+  } catch (e) { src = ""; }
+  const lines = src ? src.split("\n") : [];
+  let hit = false;
+  const outLines = lines.map((l) => {
+    if (l.indexOf("const PRESET_PHOTOS =") !== 0) return l;
+    hit = true;
+    return "const PRESET_PHOTOS = " + JSON.stringify(list) + ";";
+  });
+  if (!hit) {
+    toast("这里打包不了，请在线上链接里点分享");
+    return;
+  }
+  const out = outLines.join("\n");
+  const blob = new Blob([out], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "christmas-tree-share.html";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 8000);
+  toast("已生成分享版，到下载目录取文件");
+}
+document.getElementById("btnShare").addEventListener("click", (e) => {
+  e.stopPropagation();
+  exportShare().catch((err) => { console.warn(err); toast("打包失败，稍后再试"); });
 });
 
 /* ================= 主循环 ================= */
