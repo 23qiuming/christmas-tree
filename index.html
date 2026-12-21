@@ -706,17 +706,43 @@ function drawPhotos() {
 
   for (const it of list) {
     const deep = clamp((it.zp - 8) / 26, 0, 1);
+    /* 聚合时是一颗粉色光球（和树上粒子一个质感），散开后慢慢显成照片 */
+    const photoA = clamp((b - 0.12) / 0.34, 0, 1);
+    const orbA = 1 - photoA;
+    const fade = 1 - deep * 0.4;
     ctx.save();
-    ctx.globalAlpha = 1 - deep * 0.4;
+    ctx.globalAlpha = fade;
     ctx.translate(it.sx, it.sy);
     if (it.rot) ctx.rotate(it.rot);
-    ctx.shadowColor = "rgba(150,200,255,.75)";
-    ctx.shadowBlur = Math.max(4, it.w * 0.5);
-    ctx.drawImage(it.p.img, -it.w / 2, -it.h / 2, it.w, it.h);
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = "rgba(200,230,255,.8)";
-    ctx.lineWidth = Math.max(1, it.w * 0.06);
-    ctx.strokeRect(-it.w / 2, -it.h / 2, it.w, it.h);
+
+    if (orbA > 0.02) {
+      const tw = 0.86 + 0.14 * Math.sin(tNow * 2.1 + it.p.ph * 3.1);   /* 轻微明暗呼吸 */
+      const rad = Math.max(it.w, it.h) * 0.55;
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rad);
+      g.addColorStop(0, "rgba(255,255,255," + (orbA * tw).toFixed(3) + ")");
+      g.addColorStop(0.18, "rgba(255,232,246," + (0.92 * orbA * tw).toFixed(3) + ")");
+      g.addColorStop(0.42, "rgba(255,150,205," + (0.58 * orbA * tw).toFixed(3) + ")");
+      g.addColorStop(0.72, "rgba(255,86,170," + (0.24 * orbA * tw).toFixed(3) + ")");
+      g.addColorStop(1, "rgba(255,60,150,0)");
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (photoA > 0.02) {
+      ctx.globalAlpha = fade * photoA;
+      ctx.shadowColor = "rgba(150,200,255,.75)";
+      ctx.shadowBlur = Math.max(4, it.w * 0.5);
+      ctx.drawImage(it.p.img, -it.w / 2, -it.h / 2, it.w, it.h);
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(200,230,255," + (0.8 * photoA).toFixed(3) + ")";
+      ctx.lineWidth = Math.max(1, it.w * 0.06);
+      ctx.strokeRect(-it.w / 2, -it.h / 2, it.w, it.h);
+    }
     ctx.restore();
   }
 }
